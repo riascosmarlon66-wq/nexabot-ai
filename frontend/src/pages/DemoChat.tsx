@@ -37,6 +37,10 @@ export default function DemoChat() {
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [appointmentDate, setAppointmentDate] = useState('')
   const [appointmentTime, setAppointmentTime] = useState('')
+  const [reservationName, setReservationName] = useState('')
+  const [reservationPhone, setReservationPhone] = useState('')
+  const [reservationPartySize, setReservationPartySize] = useState('2')
+  const [reservationLoading, setReservationLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
@@ -103,7 +107,7 @@ export default function DemoChat() {
     }
   }
 
-  const confirmAppointment = () => {
+  const confirmAppointment = async () => {
     if (!appointmentDate || !appointmentTime) return
 
     const dateLabel = new Intl.DateTimeFormat('es-CO', {
@@ -112,23 +116,79 @@ export default function DemoChat() {
       month: 'long',
     }).format(new Date(`${appointmentDate}T12:00:00`))
 
-    const reason = business === 'clinic' ? 'cita' : 'reserva'
-    setMessages((current) => [
-      ...current,
-      {
-        role: 'user',
-        content: `Quiero agendar una ${reason} para el ${dateLabel} a las ${appointmentTime}.`,
-        time: nowLabel(),
-      },
-      {
-        role: 'assistant',
-        content: `Perfecto. Dejé preparada la solicitud de ${reason} para el ${dateLabel} a las ${appointmentTime}. En esta demo aún no se guarda como cita real, pero el flujo de agenda ya quedó listo para conectarlo al sistema de reservas.`,
-        time: nowLabel(),
-      },
-    ])
-    setCalendarOpen(false)
-    setAppointmentDate('')
-    setAppointmentTime('')
+    if (business === 'clinic') {
+      setMessages((current) => [
+        ...current,
+        {
+          role: 'user',
+          content: `Quiero agendar una cita para el ${dateLabel} a las ${appointmentTime}.`,
+          time: nowLabel(),
+        },
+        {
+          role: 'assistant',
+          content: 'La agenda real de Clínica Nexa todavía no está habilitada. Por ahora estamos automatizando primero las reservas del restaurante.',
+          time: nowLabel(),
+        },
+      ])
+      setCalendarOpen(false)
+      return
+    }
+
+    const customerName = reservationName.trim()
+    const customerPhone = reservationPhone.trim()
+    const partySize = Number(reservationPartySize)
+
+    if (!customerName || !customerPhone || !Number.isInteger(partySize) || partySize < 1) return
+
+    setReservationLoading(true)
+    setError('')
+
+    try {
+      const response = await fetch(`${apiBaseUrl}/api/reservations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          companyId: '65615fd5-83a6-4bfb-abaf-bfba8784b82c',
+          customerName,
+          customerPhone,
+          reservationDate: appointmentDate,
+          reservationTime: appointmentTime,
+          partySize,
+          notes: 'Reserva creada desde el demo web de VEKTOR AI',
+        }),
+      })
+
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(data.error || 'No fue posible crear la reserva')
+      }
+
+      const reservation = data.reservation
+      setMessages((current) => [
+        ...current,
+        {
+          role: 'user',
+          content: `Quiero reservar una mesa para ${partySize} personas el ${dateLabel} a las ${appointmentTime}.`,
+          time: nowLabel(),
+        },
+        {
+          role: 'assistant',
+          content: `✅ Reserva confirmada\nCódigo: ${reservation.reservation_code}\nNombre: ${reservation.customer_name}\nFecha: ${dateLabel}\nHora: ${appointmentTime}\nPersonas: ${reservation.party_size}`,
+          time: nowLabel(),
+        },
+      ])
+
+      setCalendarOpen(false)
+      setAppointmentDate('')
+      setAppointmentTime('')
+      setReservationName('')
+      setReservationPhone('')
+      setReservationPartySize('2')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Error inesperado al crear la reserva')
+    } finally {
+      setReservationLoading(false)
+    }
   }
 
   const minDate = new Date().toISOString().slice(0, 10)
@@ -299,6 +359,38 @@ export default function DemoChat() {
               </button>
             </div>
 
+            {business === 'restaurant' && (
+              <>
+                <label className="mb-2 block text-xs font-medium text-slate-400">Nombre</label>
+                <input
+                  type="text"
+                  value={reservationName}
+                  onChange={(event) => setReservationName(event.target.value)}
+                  placeholder="Nombre de la reserva"
+                  className="mb-4 w-full rounded-xl border border-slate-700 bg-[#1b2923] px-3 py-3 text-sm text-white placeholder:text-slate-500"
+                />
+
+                <label className="mb-2 block text-xs font-medium text-slate-400">Teléfono</label>
+                <input
+                  type="tel"
+                  value={reservationPhone}
+                  onChange={(event) => setReservationPhone(event.target.value)}
+                  placeholder="Ej. 3001234567"
+                  className="mb-4 w-full rounded-xl border border-slate-700 bg-[#1b2923] px-3 py-3 text-sm text-white placeholder:text-slate-500"
+                />
+
+                <label className="mb-2 block text-xs font-medium text-slate-400">Número de personas</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={reservationPartySize}
+                  onChange={(event) => setReservationPartySize(event.target.value)}
+                  className="mb-4 w-full rounded-xl border border-slate-700 bg-[#1b2923] px-3 py-3 text-sm text-white"
+                />
+              </>
+            )}
+
             <label className="mb-2 block text-xs font-medium text-slate-400">Fecha</label>
             <input
               type="date"
@@ -323,14 +415,24 @@ export default function DemoChat() {
             <button
               type="button"
               onClick={confirmAppointment}
-              disabled={!appointmentDate || !appointmentTime}
+              disabled={
+                reservationLoading ||
+                !appointmentDate ||
+                !appointmentTime ||
+                (business === 'restaurant' &&
+                  (!reservationName.trim() || !reservationPhone.trim() || Number(reservationPartySize) < 1))
+              }
               className="mt-5 w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Confirmar {business === 'clinic' ? 'cita' : 'reserva'}
+              {reservationLoading
+                ? 'Guardando reserva...'
+                : `Confirmar ${business === 'clinic' ? 'cita' : 'reserva'}`}
             </button>
 
             <p className="mt-3 text-center text-[11px] leading-4 text-slate-600">
-              Demo visual: todavía no crea una cita real en Supabase.
+              {business === 'restaurant'
+                ? 'La reserva se guardará realmente en Supabase y VEKTOR AI mostrará el código de confirmación.'
+                : 'La agenda clínica real se habilitará en una fase posterior.'}
             </p>
           </div>
         </div>
