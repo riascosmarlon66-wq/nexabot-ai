@@ -157,6 +157,9 @@ export default function EntryChat() {
             </button>
 
             <input
+              id="vektor-message"
+              name="message"
+              autoComplete="off"
               value={input}
               onChange={(event) => setInput(event.target.value)}
               placeholder="Escribe un mensaje"
